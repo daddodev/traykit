@@ -208,7 +208,9 @@ async def test_failing_actions_are_logged(caplog: pytest.LogCaptureFixture) -> N
                 backend.activate(item)
             await done.wait()
             await asyncio.sleep(0)
-    messages = [(r.getMessage(), str(r.exc_info and r.exc_info[1])) for r in caplog.records]
+    messages = [
+        (r.getMessage(), str(r.exc_info and r.exc_info[1])) for r in caplog.records
+    ]
     assert messages == [
         ("the action of menu item 'sync' failed", "sync boom"),
         ("the action of menu item 'async' failed", "async boom"),
