@@ -164,6 +164,12 @@ class MacBackend(Backend):
             )
             with contextlib.suppress(ProcessLookupError):
                 process.kill()
+        except asyncio.CancelledError:
+            # The loop is shutting down and won't wait for the helper.
+            self._killed = True
+            with contextlib.suppress(ProcessLookupError):
+                process.kill()
+            raise
         assert self._exited is not None
         await self._exited
 
@@ -176,12 +182,17 @@ class MacBackend(Backend):
         )
         code = await process.wait()
         if not self._ready.done():
-            self._ready.set_exception(
-                TrayUnavailable(
-                    f"the tray helper exited with code {code} before it was ready"
-                    + self._stderr_text()
+            if self._stopping:
+                # start() failed before the helper was ready and raises its
+                # own error, so nobody would retrieve this one.
+                self._ready.cancel()
+            else:
+                self._ready.set_exception(
+                    TrayUnavailable(
+                        f"the tray helper exited with code {code} before it "
+                        "was ready" + self._stderr_text()
+                    )
                 )
-            )
         elif self._killed:
             pass
         elif not self._stopping or code != 0:

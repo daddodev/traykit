@@ -7,6 +7,7 @@ runs the real helper and needs macOS.
 
 import asyncio
 import base64
+import gc
 import io
 import json
 import logging
@@ -297,12 +298,38 @@ async def test_start_stops_the_helper_when_the_first_state_fails(
         raise ValueError("cannot encode the icon")
 
     monkeypatch.setattr(_macos, "to_png", broken)
+    loop_errors: list[dict[str, object]] = []
+    asyncio.get_running_loop().set_exception_handler(
+        lambda _, context: loop_errors.append(context)
+    )
     tray = traykit.Tray("app", image("red"))
     with pytest.raises(ValueError):
         await asyncio.wait_for(tray.start(), TIMEOUT)
     assert tray._backend is None
     helper = await connect()
     assert await helper.stdin_closed()
+    # no "Future exception was never retrieved" for the readiness future
+    gc.collect()
+    assert loop_errors == []
+
+
+async def test_stop_cancelled_by_loop_shutdown_kills_the_helper(
+    connect: Connect,
+) -> None:
+    tray = traykit.Tray("app", image("red"))
+    helper, _ = await start(tray, connect)
+    helper.send(ignore_eof=True)
+    backend = backend_of(tray)
+    process = backend._process
+    assert process is not None
+    stopping = asyncio.create_task(tray.stop())
+    assert await helper.stdin_closed()
+    assert tray._stopping is not None
+    # what asyncio.run() does to the tasks left when it ends
+    tray._stopping.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await stopping
+    await asyncio.wait_for(process.wait(), TIMEOUT)
 
 
 async def test_helper_that_does_not_start(
