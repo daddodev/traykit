@@ -225,8 +225,9 @@ async def test_tray_on_windows(caplog: pytest.LogCaptureFixture) -> None:
         assert await recorder.next() == "other"
         assert backend._hicon
         messages = [r.getMessage() for r in caplog.records]
-        assert messages.count("icon changed") == 2
-        assert messages.count("title changed") == 2
+        # a change while the previous one is still queued shares its message
+        assert 1 <= messages.count("icon changed") <= 2
+        assert 1 <= messages.count("title changed") <= 2
 
         assert user32.post(hwnd, backend._taskbar_created, 0, 0)
         user32.click(hwnd, _NIN_SELECT)
@@ -238,6 +239,27 @@ async def test_tray_on_windows(caplog: pytest.LogCaptureFixture) -> None:
 
     assert backend._thread is not None and not backend._thread.is_alive()
     assert not user32.is_window(hwnd)
+    assert problems(caplog) == []
+
+
+@windows_only
+async def test_many_changes_do_not_fill_the_queue(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    # Windows refuses a post once a thread has 10,000 queued messages
+    tray = traykit.Tray("traykit-test", Image.new("RGBA", (32, 32), "red"))
+    await tray.start()
+    backend = backend_of(tray)
+
+    def flood() -> None:
+        for n in range(20_000):
+            tray.title = f"title {n}"
+            tray.icon = Image.new("RGBA", (1, 1), "blue")
+
+    await asyncio.to_thread(flood)
+    assert len(backend._pending) <= 2
+    await asyncio.wait_for(tray.stop(), 30)
+    assert backend._thread is not None and not backend._thread.is_alive()
     assert problems(caplog) == []
 
 

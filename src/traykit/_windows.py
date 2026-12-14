@@ -399,6 +399,10 @@ class WindowsBackend(Backend):
         self._lock = threading.Lock()
         self._hwnd = 0
         self._closing = False
+        # The _WM_UPDATE kinds posted and not handled yet. One of each is
+        # enough, since the thread reads the latest value, and it keeps rapid
+        # changes from filling the thread's message queue.
+        self._pending: set[int] = set()
         self._loop: asyncio.AbstractEventLoop | None = None
         self._thread: threading.Thread | None = None
         self._started: asyncio.Future[None] | None = None
@@ -409,6 +413,7 @@ class WindowsBackend(Backend):
         self._hicon = 0
         self._added = False
         self._in_menu = False
+        self._close_after_menu = False
         self._start_reported = False
         self._taskbar_created = 0
         self._wndproc: CFuncPtr | None = None
@@ -429,12 +434,23 @@ class WindowsBackend(Backend):
     async def stop(self) -> None:
         with self._lock:
             self._closing = True
-            if self._hwnd:
-                self._post(self._hwnd, _WM_CLOSE, 0)
-        if self._finished is not None:
-            await asyncio.shield(self._finished)
+        finished = self._finished
+        # PostMessageW fails while the thread's queue is full, so try again
+        # until the thread takes the request or ends.
+        while not self._request_close():
+            assert finished is not None
+            if finished.done():
+                break
+            await asyncio.wait({finished}, timeout=0.05)
+        if finished is not None:
+            await asyncio.shield(finished)
         if self._thread is not None:
             self._thread.join()
+
+    def _request_close(self) -> bool:
+        """Post `WM_CLOSE` to the window, if it is open. False when that failed."""
+        with self._lock:
+            return not self._hwnd or self._post(self._hwnd, _WM_CLOSE, 0)
 
     def update_icon(self) -> None:
         self._post_update(_UPDATE_ICON)
@@ -449,12 +465,17 @@ class WindowsBackend(Backend):
         # Before the window exists, the thread reads the current state when it
         # adds the icon. After it closed, there is nothing to update.
         with self._lock:
-            if self._hwnd:
-                self._post(self._hwnd, _WM_UPDATE, what)
+            if self._hwnd and what not in self._pending:
+                if self._post(self._hwnd, _WM_UPDATE, what):
+                    self._pending.add(what)
+                else:
+                    log.warning("cannot tell the tray thread about a change")
 
-    def _post(self, hwnd: int, message: int, wparam: int) -> None:
-        if not win32().PostMessageW(hwnd, message, wparam, 0):
-            log.warning("cannot post message %#x: %s", message, last_error())
+    def _post(self, hwnd: int, message: int, wparam: int) -> bool:
+        if win32().PostMessageW(hwnd, message, wparam, 0):
+            return True
+        log.debug("cannot post message %#x: %s", message, last_error())
+        return False
 
     def _settle(
         self, future: asyncio.Future[None], exc: BaseException | None = None
@@ -547,8 +568,9 @@ class WindowsBackend(Backend):
             self._hwnd = window
             closing = self._closing
         if closing:
-            # stop() came before the window existed.
-            self._post(window, _WM_CLOSE, 0)
+            # stop() came before the window existed. Closing ends the message
+            # loop through PostQuitMessage, which needs no room in the queue.
+            self._close()
         elif self._add_icon():
             log.debug("added the tray icon")
         else:
@@ -595,6 +617,10 @@ class WindowsBackend(Backend):
                 self._on_notification(wparam, lparam)
                 return 0
             if message == _WM_UPDATE:
+                # Before reading the value, so a change after the read posts
+                # again.
+                with self._lock:
+                    self._pending.discard(wparam)
                 if wparam == _UPDATE_ICON:
                     self._apply_icon()
                 elif wparam == _UPDATE_TITLE:
@@ -605,10 +631,10 @@ class WindowsBackend(Backend):
                 return 0
             if message == _WM_CLOSE:
                 if self._in_menu:
-                    # Close the menu first, and come back once TrackPopupMenuEx
-                    # returned.
+                    # Close the menu first. _show_menu closes the window once
+                    # TrackPopupMenuEx returned.
+                    self._close_after_menu = True
                     win32().EndMenu()
-                    self._post(self._window, _WM_CLOSE, 0)
                 else:
                     self._close()
                 return 0
@@ -747,6 +773,10 @@ class WindowsBackend(Backend):
             win.PostMessageW(self._window, _WM_NULL, 0, 0)
         finally:
             win.DestroyMenu(menu)
+        if self._close_after_menu:
+            # stop() came while the menu was open
+            self._close()
+            return
         if 0 < command <= len(items):
             self._activate_soon(items[command - 1])
 
