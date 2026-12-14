@@ -7,10 +7,13 @@ there, and Python allows `signal.signal` only on the main thread. So traykit
 runs the status item in a helper process, `traykit._macos_helper`, and the
 tray's loop talks to it over pipes. This process never imports AppKit.
 
-- `start()` runs `sys.executable -m traykit._macos_helper` with
+- `start()` runs `traykit._macos_helper` with `sys.executable` and
   `asyncio.create_subprocess_exec`, with pipes on stdin, stdout and stderr. On
   macOS, asyncio watches each child process with a thread that blocks in
   `waitpid`. That is the one thread this backend adds.
+- The helper gets this process's `sys.path`. Nix wrappers and other launchers
+  set it at run time, and a child interpreter wouldn't inherit it, so the
+  helper couldn't import traykit.
 - The helper starts in its own process group, so Ctrl+C in a terminal reaches
   only this process. Otherwise SIGINT would kill the helper, and the icon with
   it, while this process is still shutting down.
@@ -50,11 +53,28 @@ from traykit._menu import MenuItem
 
 log = logging.getLogger(__name__)
 
-# The tests replace these with a fake helper and a shorter wait.
-_HELPER_ARGV: tuple[str, ...] = (sys.executable, "-m", "traykit._macos_helper")
+# The tests replace the stop wait with a shorter one.
 _STOP_TIMEOUT = 2.0
 
 _STDERR_LINES = 50
+
+
+def module_argv(module: str) -> list[str]:
+    """The command that runs `module` as a script, with this process's imports.
+
+    `-P` keeps the working directory off the child's path.
+    """
+    paths = [path for path in sys.path if path]
+    bootstrap = (
+        f"import runpy, sys; sys.path[:0] = {paths!r}; "
+        f"runpy.run_module({module!r}, run_name='__main__', alter_sys=True)"
+    )
+    return [sys.executable, "-P", "-c", bootstrap]
+
+
+def _helper_argv() -> list[str]:
+    """The helper's command. The tests replace it with a fake helper's."""
+    return module_argv("traykit._macos_helper")
 
 
 class MacBackend(Backend):
@@ -80,7 +100,7 @@ class MacBackend(Backend):
     async def start(self) -> None:
         try:
             process = await asyncio.create_subprocess_exec(
-                *_HELPER_ARGV,
+                *_helper_argv(),
                 stdin=asyncio.subprocess.PIPE,
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,

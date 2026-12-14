@@ -135,8 +135,9 @@ UTF-16 code units, and traykit cuts longer titles. `start()` raises
 ### macOS
 
 AppKit needs the main thread, which asyncio programs keep for their loop. So
-traykit runs the status item in a helper process,
-`sys.executable -m traykit._macos_helper`. That has two consequences.
+traykit runs the status item in a helper process, `traykit._macos_helper`,
+with `sys.executable` and your process's `sys.path`. That has two
+consequences.
 
 - `sys.executable` must be a Python interpreter. That holds for pip, uv and
   PyApp installs. PyInstaller-style frozen apps don't work.

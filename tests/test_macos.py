@@ -11,6 +11,7 @@ import gc
 import io
 import json
 import logging
+import subprocess
 import sys
 import threading
 from collections.abc import AsyncIterator, Awaitable, Callable
@@ -68,7 +69,7 @@ async def connect(monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[Connect]:
     server = await asyncio.start_server(accept, "127.0.0.1", 0)
     port: int = server.sockets[0].getsockname()[1]
     argv = (sys.executable, str(FAKE_HELPER), str(port))
-    monkeypatch.setattr(_macos, "_HELPER_ARGV", argv)
+    monkeypatch.setattr(_macos, "_helper_argv", lambda: argv)
     monkeypatch.setattr(_tray, "_backend_class", lambda: _macos.MacBackend)
 
     async def next_helper() -> FakeHelper:
@@ -332,10 +333,29 @@ async def test_stop_cancelled_by_loop_shutdown_kills_the_helper(
     await asyncio.wait_for(process.wait(), TIMEOUT)
 
 
+def test_the_helper_command_passes_on_the_import_path(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    # Nix wrappers set sys.path in the running interpreter, not in PYTHONPATH
+    probe = tmp_path / "traykit_probe_module.py"
+    probe.write_text("if __name__ == '__main__':\n    print('probe ran')\n")
+    monkeypatch.syspath_prepend(str(tmp_path))
+    monkeypatch.delenv("PYTHONPATH", raising=False)
+    result = subprocess.run(
+        _macos.module_argv("traykit_probe_module"),
+        capture_output=True,
+        text=True,
+        timeout=TIMEOUT,
+        check=False,
+    )
+    assert result.stdout == "probe ran\n", result.stderr
+    assert _macos._helper_argv() == _macos.module_argv("traykit._macos_helper")
+
+
 async def test_helper_that_does_not_start(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    monkeypatch.setattr(_macos, "_HELPER_ARGV", (str(tmp_path / "missing"),))
+    monkeypatch.setattr(_macos, "_helper_argv", lambda: [str(tmp_path / "missing")])
     monkeypatch.setattr(_tray, "_backend_class", lambda: _macos.MacBackend)
     with pytest.raises(traykit.TrayUnavailable):
         await traykit.Tray("app", image("red")).start()
