@@ -21,16 +21,16 @@ from PIL import Image
 pytestmark = pytest.mark.skipif(
     sys.platform in ("win32", "darwin"), reason="the D-Bus backend runs elsewhere"
 )
+pytest.importorskip("dbus_fast", reason="dbus-fast installs on Linux and the BSDs")
 
-if sys.platform not in ("win32", "darwin"):
-    from dbus_fast import Message, MessageType, Variant
-    from dbus_fast.aio import MessageBus
-    from dbus_fast.annotations import DBusStr
-    from dbus_fast.service import ServiceInterface, dbus_method
+from dbus_fast import Message, MessageType, Variant
+from dbus_fast.aio import MessageBus
+from dbus_fast.annotations import DBusStr
+from dbus_fast.service import ServiceInterface, dbus_method
 
-    import traykit
-    from traykit import _tray
-    from traykit._linux import SniBackend
+import traykit
+from traykit import _tray
+from traykit._linux import SniBackend
 
 ITEM = "org.kde.StatusNotifierItem"
 MENU = "com.canonical.dbusmenu"
