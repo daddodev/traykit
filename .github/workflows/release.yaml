@@ -45,6 +45,33 @@ jobs:
           path: dist/
       - uses: pypa/gh-action-pypi-publish@release/v1
 
+  aur:
+    name: Update python-traykit on the AUR
+    needs: [build, pypi]
+    runs-on: ubuntu-latest
+    environment:
+      name: release
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: dist
+          path: dist/
+      - name: Write the PKGBUILD
+        run: |
+          sha256=$(sha256sum "dist/traykit-$GITHUB_REF_NAME.tar.gz" | cut -d " " -f 1)
+          sed -e "s/{{pkgver}}/$GITHUB_REF_NAME/" -e "s/{{sha256}}/$sha256/" \
+            packaging/aur/PKGBUILD.template > PKGBUILD
+          cat PKGBUILD
+      - uses: KSXGitHub/github-actions-deploy-aur@v4.2.0
+        with:
+          pkgname: python-traykit
+          pkgbuild: PKGBUILD
+          commit_username: ${{ secrets.AUR_USERNAME }}
+          commit_email: ${{ secrets.AUR_EMAIL }}
+          ssh_private_key: ${{ secrets.AUR_SSH_PRIVATE_KEY }}
+          commit_message: traykit ${{ github.ref_name }}
+
   github:
     name: Create the GitHub release
     needs: pypi
