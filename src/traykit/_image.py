@@ -6,7 +6,13 @@ from PIL import Image, ImageOps
 
 
 def to_rgba(image: Image.Image) -> Image.Image:
-    """An RGBA copy of `image`. It also loads an image opened lazily from a file."""
+    """An RGBA copy of `image`. It also loads an image opened lazily from a file.
+
+    Raises:
+        ValueError: The image is empty.
+    """
+    if image.width == 0 or image.height == 0:
+        raise ValueError(f"the icon is empty: {image.width}x{image.height}")
     return image.convert("RGBA")
 
 

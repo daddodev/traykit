@@ -90,8 +90,8 @@ class MacBackend(Backend):
             raise TrayUnavailable(f"can't start the tray helper: {exc}") from exc
         self._process = process
         self._exited = asyncio.create_task(self._watch(process))
-        self._send_state()
         try:
+            self._send_state()
             await self._ready
         except BaseException:
             await self._shutdown()

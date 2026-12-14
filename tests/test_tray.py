@@ -215,3 +215,37 @@ async def test_failing_actions_are_logged(caplog: pytest.LogCaptureFixture) -> N
         ("the action of menu item 'sync' failed", "sync boom"),
         ("the action of menu item 'async' failed", "async boom"),
     ]
+
+
+def test_empty_icons_raise() -> None:
+    with pytest.raises(ValueError):
+        traykit.Tray("app", Image.new("RGBA", (0, 1)))
+    tray = traykit.Tray("app", image())
+    with pytest.raises(ValueError):
+        tray.icon = Image.new("RGBA", (1, 0))
+
+
+async def test_cancelled_stop_still_cleans_up(monkeypatch: pytest.MonkeyPatch) -> None:
+    entered = asyncio.Event()
+    release = asyncio.Event()
+
+    class SlowStop(FakeBackend):
+        async def stop(self) -> None:
+            entered.set()
+            await release.wait()
+            await super().stop()
+
+    monkeypatch.setattr(_tray, "_backend_class", lambda: SlowStop)
+    tray = traykit.Tray("app", image())
+    await tray.start()
+    first = asyncio.create_task(tray.stop())
+    await entered.wait()
+    first.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await first
+    second = asyncio.create_task(tray.stop())
+    await asyncio.sleep(0.01)
+    assert not second.done()
+    release.set()
+    await asyncio.wait_for(second, 1)
+    assert FakeBackend.instances[0].calls == ["start", "stop"]

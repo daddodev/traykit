@@ -290,6 +290,21 @@ async def test_helper_exits_before_ready(connect: Connect) -> None:
     assert tray._backend is None
 
 
+async def test_start_stops_the_helper_when_the_first_state_fails(
+    connect: Connect, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def broken(image: Image.Image) -> bytes:
+        raise ValueError("cannot encode the icon")
+
+    monkeypatch.setattr(_macos, "to_png", broken)
+    tray = traykit.Tray("app", image("red"))
+    with pytest.raises(ValueError):
+        await asyncio.wait_for(tray.start(), TIMEOUT)
+    assert tray._backend is None
+    helper = await connect()
+    assert await helper.stdin_closed()
+
+
 async def test_helper_that_does_not_start(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
