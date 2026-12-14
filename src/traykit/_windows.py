@@ -599,6 +599,12 @@ class WindowsBackend(Backend):
             if result == -1:
                 raise last_error()
             win.DispatchMessageW(byref(message))
+            # stop() could not post WM_CLOSE while the queue was full, and a
+            # failed post means messages are waiting, so this runs again soon
+            with self._lock:
+                closing = self._closing
+            if closing and self._window:
+                self._close()
 
     def _close(self) -> None:
         """Remove the icon and destroy the window. Does nothing the second time."""

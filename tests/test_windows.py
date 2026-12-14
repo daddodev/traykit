@@ -277,6 +277,25 @@ async def test_many_changes_do_not_fill_the_queue(
 
 
 @windows_only
+async def test_thread_closes_when_stop_could_not_post() -> None:
+    user32 = User32()
+    tray = traykit.Tray("traykit-test", Image.new("RGBA", (32, 32), "red"))
+    await tray.start()
+    backend = backend_of(tray)
+    hwnd = backend._hwnd
+    thread = backend._thread
+    assert thread is not None
+    # as if a cancelled stop() found the queue full: _closing is set, and no
+    # WM_CLOSE was posted. Any later message wakes the loop.
+    with backend._lock:
+        backend._closing = True
+    assert user32.post(hwnd, 0, 0, 0)
+    await asyncio.wait_for(asyncio.to_thread(thread.join), 10)
+    assert not user32.is_window(hwnd)
+    await asyncio.wait_for(tray.stop(), 10)
+
+
+@windows_only
 async def test_menu_on_windows(caplog: pytest.LogCaptureFixture) -> None:
     caplog.set_level(logging.DEBUG, logger="traykit")
     user32 = User32()
