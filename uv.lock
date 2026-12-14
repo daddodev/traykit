@@ -561,7 +561,7 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "dbus-fast", marker = "sys_platform != 'darwin' and sys_platform != 'win32'", specifier = ">=4" },
+    { name = "dbus-fast", marker = "sys_platform != 'darwin' and sys_platform != 'win32'", specifier = ">=5" },
     { name = "pillow", specifier = ">=10" },
     { name = "pyobjc-framework-cocoa", marker = "sys_platform == 'darwin'", specifier = ">=10" },
 ]

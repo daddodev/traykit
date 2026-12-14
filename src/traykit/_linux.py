@@ -345,23 +345,12 @@ class SniBackend(Backend):
         self._load_icon()
         self._load_menu()
         try:
-            # dbus-fast 4 connects here, dbus-fast 5 in connect()
-            bus = MessageBus(bus_type=BusType.SESSION)
+            # connect() closes its socket when it fails or is cancelled
+            bus = await MessageBus(bus_type=BusType.SESSION).connect()
         except Exception as exc:
             raise TrayUnavailable(
                 f"cannot connect to the D-Bus session bus: {exc}"
             ) from exc
-        try:
-            await bus.connect()
-        except BaseException as exc:
-            # dbus-fast 4 leaves the socket open when connect() fails or is
-            # cancelled
-            bus.disconnect()
-            if isinstance(exc, Exception):
-                raise TrayUnavailable(
-                    f"cannot connect to the D-Bus session bus: {exc}"
-                ) from exc
-            raise
         try:
             bus.export(ITEM_PATH, self._item)
             bus.export(MENU_PATH, self._menu)
@@ -402,7 +391,9 @@ class SniBackend(Backend):
             await bus.release_name(self.bus_name)
         except (DBusError, OSError, EOFError) as exc:
             log.debug("cannot release %s: %s", self.bus_name, exc)
-        bus.disconnect()
+        finally:
+            # also when the loop's shutdown cancels stop()
+            bus.disconnect()
         # dbus-fast leaves wait_for_disconnect unannotated; it returns None
         wait_for_disconnect: Callable[[], Awaitable[None]] = bus.wait_for_disconnect
         try:

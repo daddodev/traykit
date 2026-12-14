@@ -446,3 +446,25 @@ async def test_no_session_bus(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -
 
 def test_linux_backend_is_selected() -> None:
     assert _tray._backend_class() is SniBackend
+
+
+async def test_stop_cancelled_by_loop_shutdown_still_disconnects(
+    watcher: Watcher,
+) -> None:
+    tray = traykit.Tray("myapp", red_icon())
+    host, _ = await started(tray, watcher)
+    backend = tray._backend
+    assert isinstance(backend, SniBackend)
+    bus = backend._bus
+    assert bus is not None
+    stopping = asyncio.create_task(tray.stop())
+    # backend.stop() clears _bus, then waits for the bus to release the name
+    while backend._bus is not None:
+        await asyncio.sleep(0)
+    assert tray._stopping is not None
+    # what asyncio.run() does to the tasks left when it ends
+    tray._stopping.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await stopping
+    await asyncio.wait_for(disconnected(bus), 5)
+    await host.close()
