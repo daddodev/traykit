@@ -34,8 +34,9 @@ class Tray:
 
     Args:
         name: A stable application id.
-        icon: Any Pillow image. traykit keeps an RGBA copy. A large image such
-            as 256 px is fine; the platform scales it to the icon size.
+        icon: Any Pillow image that isn't empty. traykit keeps an RGBA copy. A
+            large image such as 256 px is fine; the platform scales it to the
+            icon size.
         title: The title and the tooltip. Defaults to `name`.
         menu: The menu items, at most one of them the default.
 
@@ -59,6 +60,7 @@ class Tray:
         self._backend: Backend | None = None
         self._lock = asyncio.Lock()
         self._started = False
+        self._stopping: asyncio.Future[None] | None = None
         self._tasks: set[asyncio.Future[object]] = set()
 
     @property
@@ -126,13 +128,18 @@ class Tray:
             self._started = True
 
     async def stop(self) -> None:
-        """Remove the icon. Does nothing on a tray that is not running."""
+        """Remove the icon. Does nothing on a tray that is not running.
+
+        Cancelling `stop()` doesn't cancel the cleanup. It finishes on the
+        tray's loop, and a later `stop()` waits for it.
+        """
         async with self._lock:
             backend = self._backend
-            if backend is None:
-                return
-            self._backend = None
-            await backend.stop()
+            if backend is not None:
+                self._backend = None
+                self._stopping = asyncio.ensure_future(backend.stop())
+        if self._stopping is not None:
+            await asyncio.shield(self._stopping)
 
     async def __aenter__(self) -> Self:
         await self.start()
