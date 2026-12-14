@@ -9,6 +9,8 @@ programs that need it.
 pip install traykit
 ```
 
+On Arch Linux, the AUR has it as `python-traykit`.
+
 traykit needs Python 3.11 or newer. It depends on Pillow everywhere, on
 dbus-fast on Linux and the BSDs, and on pyobjc-framework-Cocoa on macOS.
 Windows needs nothing more, since traykit calls Win32 through ctypes.
