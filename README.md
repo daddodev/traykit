@@ -50,7 +50,9 @@ async def main() -> None:
 asyncio.run(main())
 ```
 
-`examples/demo.py` is a complete program: `uv run python examples/demo.py`.
+[examples/demo.py](https://github.com/daddodev/traykit/blob/main/examples/demo.py)
+is a complete program. Run it from a checkout with
+`uv run python examples/demo.py`.
 
 ## API
 
