@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.1
+
+- macOS: the helper process gets the program's `sys.path`. Under Nix and other
+  launchers that set the path at run time, the helper couldn't import traykit,
+  and the program ran without a tray.
+
 ## 0.1.0
 
 First release.
