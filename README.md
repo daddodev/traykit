@@ -124,10 +124,11 @@ bus. `start()` raises `TrayUnavailable` when it can't connect to that bus.
 
 ### Windows
 
-traykit uses `Shell_NotifyIconW` from a thread of its own. It waits for
-Explorer when Explorer isn't running yet, and adds the icon again when
-Explorer restarts. The tooltip holds 127 UTF-16 code units, and traykit cuts
-longer titles.
+traykit uses `Shell_NotifyIconW` from a thread of its own and needs Windows
+10 version 1607 or newer. It waits for Explorer when Explorer isn't running
+yet, and adds the icon again when Explorer restarts. The tooltip holds 127
+UTF-16 code units, and traykit cuts longer titles. `start()` raises
+`TrayUnavailable` only when the thread can't create its hidden window.
 
 ### macOS
 
