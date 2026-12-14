@@ -1,8 +1,15 @@
 # Changelog
 
-## Unreleased
+## 0.1.0
 
-### Added
+First release.
 
-- `Tray` and `MenuItem`: a tray icon with a title and a menu, for asyncio
-  programs.
+- `Tray` shows an icon with a title and a menu of `MenuItem`s, for asyncio
+  programs. Actions run on the tray's event loop, and the icon, title and menu
+  can change from any thread.
+- Linux and the BSDs: a StatusNotifierItem with a dbusmenu, over dbus-fast. It
+  registers again when the tray host restarts or starts late.
+- Windows: `Shell_NotifyIconW` through ctypes, on a thread of its own. The icon
+  comes back when Explorer restarts.
+- macOS: an `NSStatusItem` in a helper process, so the program keeps its main
+  thread.
