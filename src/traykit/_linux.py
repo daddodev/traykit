@@ -233,35 +233,33 @@ class _DBusMenu(ServiceInterface):
         self, parent_id: DBusInt32, recursion_depth: DBusInt32, names: StrList
     ) -> Layout:
         backend = self._backend
-        if parent_id == 0:
-            children = []
-            if recursion_depth != 0:
-                children = [
-                    Variant(NodeSig, (item_id, _item_properties(item, names), []))
-                    for item_id, item in backend.items.items()
-                ]
-            root = {"children-display": Variant("s", "submenu")}
-            return backend.revision, (0, _filter(root, names), children)
-        item = backend.items.get(parent_id)
-        if item is None:
+        properties = backend.menu_properties(parent_id, names)
+        if properties is None:
             raise _unknown_id(parent_id)
-        return backend.revision, (parent_id, _item_properties(item, names), [])
+        children = []
+        if parent_id == 0 and recursion_depth != 0:
+            children = [
+                Variant(NodeSig, (item_id, _item_properties(item, names), []))
+                for item_id, item in backend.items.items()
+            ]
+        return backend.revision, (parent_id, properties, children)
 
     @dbus_method(name="GetGroupProperties")
     def get_group_properties(self, ids: IdList, names: StrList) -> GroupProperties:
-        items = self._backend.items
+        backend = self._backend
+        # an empty list asks for every item
+        requested = ids or [0, *backend.items]
         return [
-            (item_id, _item_properties(items[item_id], names))
-            for item_id in ids
-            if item_id in items
+            (item_id, properties)
+            for item_id in requested
+            if (properties := backend.menu_properties(item_id, names)) is not None
         ]
 
     @dbus_method(name="GetProperty")
     def get_property(self, item_id: DBusInt32, name: DBusStr) -> DBusVariant:
-        item = self._backend.items.get(item_id)
-        if item is None:
+        properties = self._backend.menu_properties(item_id, [name])
+        if properties is None:
             raise _unknown_id(item_id)
-        properties = _item_properties(item, [name])
         if name not in properties:
             raise DBusError(ErrorType.INVALID_ARGS, f"no property {name!r}")
         return properties[name]
@@ -305,6 +303,10 @@ def _filter(properties: DBusDict, names: list[str]) -> DBusDict:
     return {name: value for name, value in properties.items() if name in names}
 
 
+def _root_properties(names: list[str]) -> DBusDict:
+    return _filter({"children-display": Variant("s", "submenu")}, names)
+
+
 def _item_properties(item: MenuItem, names: list[str]) -> DBusDict:
     properties = {
         "label": Variant("s", item.label.replace("_", "__")),
@@ -343,12 +345,23 @@ class SniBackend(Backend):
         self._load_icon()
         self._load_menu()
         try:
+            # dbus-fast 4 connects here, dbus-fast 5 in connect()
             bus = MessageBus(bus_type=BusType.SESSION)
-            await bus.connect()
         except Exception as exc:
             raise TrayUnavailable(
                 f"cannot connect to the D-Bus session bus: {exc}"
             ) from exc
+        try:
+            await bus.connect()
+        except BaseException as exc:
+            # dbus-fast 4 leaves the socket open when connect() fails or is
+            # cancelled
+            bus.disconnect()
+            if isinstance(exc, Exception):
+                raise TrayUnavailable(
+                    f"cannot connect to the D-Bus session bus: {exc}"
+                ) from exc
+            raise
         try:
             bus.export(ITEM_PATH, self._item)
             bus.export(MENU_PATH, self._menu)
@@ -412,6 +425,13 @@ class SniBackend(Backend):
         item = default_item(tuple(self.items.values()))
         if item is not None:
             self.activate(item)
+
+    def menu_properties(self, item_id: int, names: list[str]) -> DBusDict | None:
+        """The dbusmenu properties of the root (0) or an item. None when unknown."""
+        if item_id == 0:
+            return _root_properties(names)
+        item = self.items.get(item_id)
+        return None if item is None else _item_properties(item, names)
 
     def menu_event(self, item_id: int, event_id: str) -> bool:
         """Handle a dbusmenu event. False when the id is unknown."""

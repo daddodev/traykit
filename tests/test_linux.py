@@ -361,6 +361,13 @@ async def test_menu_clicks(watcher: Watcher) -> None:
 
     reply = await host.menu("GetGroupProperties", "aias", [first, 999], ["label"])
     assert reply.body[0] == [(first, {"label": Variant("s", "first__item")})]
+    # an empty list asks for every item, the root included
+    reply = await host.menu("GetGroupProperties", "aias", [], ["label"])
+    assert [item_id for item_id, _ in reply.body[0]] == [0, first, disabled, async_id]
+    reply = await host.menu("GetGroupProperties", "aias", [0], [])
+    assert reply.body[0] == [(0, {"children-display": Variant("s", "submenu")})]
+    reply = await host.menu("GetProperty", "is", 0, "children-display")
+    assert reply.body[0] == Variant("s", "submenu")
 
     tray.menu = [clicks.action("replacement")]
     await host.signal("LayoutUpdated")
