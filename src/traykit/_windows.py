@@ -67,6 +67,8 @@ from collections.abc import Callable
 from ctypes import POINTER, byref, sizeof, wintypes
 from typing import TYPE_CHECKING
 
+from PIL import Image
+
 from traykit._backend import Backend, TrayState, TrayUnavailable
 from traykit._image import fit_square, to_bgra_and_mask
 from traykit._menu import MenuItem, default_item
@@ -435,15 +437,21 @@ class WindowsBackend(Backend):
         with self._lock:
             self._closing = True
         finished = self._finished
-        # PostMessageW fails while the thread's queue is full, so try again
-        # until the thread takes the request or ends.
-        while not self._request_close():
-            assert finished is not None
-            if finished.done():
-                break
-            await asyncio.wait({finished}, timeout=0.05)
-        if finished is not None:
-            await asyncio.shield(finished)
+        try:
+            # PostMessageW fails while the thread's queue is full, so try
+            # again until the thread takes the request or ends.
+            while not self._request_close():
+                assert finished is not None
+                if finished.done():
+                    break
+                await asyncio.wait({finished}, timeout=0.05)
+            if finished is not None:
+                await asyncio.shield(finished)
+        except asyncio.CancelledError:
+            # The loop is shutting down and won't wait for the thread. It is a
+            # daemon thread, and closes the window once it takes the request.
+            self._request_close()
+            raise
         if self._thread is not None:
             self._thread.join()
 
@@ -659,7 +667,7 @@ class WindowsBackend(Backend):
             False when Explorer did not take the icon.
         """
         win = win32()
-        old_icon, self._hicon = self._hicon, self._create_icon()
+        old_icon, self._hicon = self._hicon, self._create_icon(self.state.icon)
         data = self._data(self._window, _NIF_MESSAGE | _NIF_TIP | _NIF_SHOWTIP)
         data.uCallbackMessage = _WM_TRAY
         data.szTip = cut_tooltip(self.state.title)
@@ -678,12 +686,12 @@ class WindowsBackend(Backend):
             log.warning("cannot set the tray icon's version: %s", last_error())
         return True
 
-    def _create_icon(self) -> int:
-        """An `HICON` of the current icon at the window's small icon size, or 0."""
+    def _create_icon(self, image: Image.Image) -> int:
+        """An `HICON` of `image` at the window's small icon size, or 0."""
         win = win32()
         dpi = win.GetDpiForWindow(self._window) or _USER_DEFAULT_SCREEN_DPI
         size = win.GetSystemMetricsForDpi(_SM_CXSMICON, dpi)
-        bgra, mask = to_bgra_and_mask(fit_square(self.state.icon, size))
+        bgra, mask = to_bgra_and_mask(fit_square(image, size))
         icon: int | None = win.CreateIcon(
             self._hinstance, size, size, 1, 32, mask, bgra
         )
@@ -694,11 +702,12 @@ class WindowsBackend(Backend):
 
     def _apply_icon(self) -> None:
         win = win32()
-        icon = self._create_icon()
+        image = self.state.icon
+        icon = self._create_icon(image)
         if not icon:
             return
         old_icon, self._hicon = self._hicon, icon
-        log.debug("icon changed")
+        log.debug("icon changed to a %dx%d image", image.width, image.height)
         if self._added:
             data = self._data(self._window, _NIF_ICON)
             data.hIcon = icon
@@ -709,11 +718,12 @@ class WindowsBackend(Backend):
             win.DestroyIcon(old_icon)
 
     def _apply_title(self) -> None:
-        log.debug("title changed")
+        title = self.state.title
+        log.debug("title changed to %r", title)
         if not self._added:
             return
         data = self._data(self._window, _NIF_TIP | _NIF_SHOWTIP)
-        data.szTip = cut_tooltip(self.state.title)
+        data.szTip = cut_tooltip(title)
         if not win32().Shell_NotifyIconW(_NIM_MODIFY, byref(data)):
             log.debug("NIM_MODIFY failed: %s", last_error())
 
